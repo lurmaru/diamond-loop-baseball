@@ -14,15 +14,27 @@
   const level=(p,k)=>thresholds.filter(t=>(p.skills[k]||0)>=t).length;
   const age=(s,p)=>p.age+Math.floor((s.month-p.joined)/12);
   const cost=s=>18+s.hall*12;
-  const maxPower=(s,p)=>28+5*s.hall+5*p.talent;
+  const grades=['C','B','A','S','SS','Z'];
+  const grade=p=>p.grade??[0,2,4][p.talent];
+  const maxPower=(s,p)=>28+5*s.hall+[0,2,5,7,10,15][grade(p)];
+  const weaponNames=['鉄の旅剣','銀紋の剣','星冠の宝剣'];
+  const itemPower=item=>typeof item==='number'?item:item.power;
+  const itemTier=item=>typeof item==='number'?null:item.tier;
+  function bestWeapon(s){return s.armory.reduce((best,item)=>itemPower(item)>itemPower(best)?item:best,0);}
+  function odds(s){
+    const genius=Math.min(.12,.018+s.hall*.005),gifted=Math.min(.8,.2+s.hall*.008);
+    return [(1-gifted)*.64,(1-gifted)*.36,(gifted-genius)*.80,(gifted-genius)*.20,genius*.88,genius*.12];
+  }
   function log(s,msg){s.news.unshift(msg);s.news.length=Math.min(30,s.news.length);}
   function hire(s,role){
     const available=names.filter(n=>!s.roster.some(p=>p.name===n));
     const name=available[die(s,available.length)]||'旅人'+s.next;
-    const roll=rand(s),talent=roll<Math.min(.12,.018+s.hall*.005)?2:roll<.2+s.hall*.008?1:0;
+    let roll=rand(s),grade=5;const rates=odds(s);
+    while(grade>0&&roll>=rates[grade]){roll-=rates[grade];grade--;}
+    const talent=grade>=4?2:grade>=2?1:0;
     const p={id:s.next++,name,role,talent,power:8+talent*2+die(s,4),xp:0,skills:{},age:18+die(s,12),joined:s.month,
       weapon:0,hurt:0,retiring:false,loyalty:rand(s),student:null};
-    s.roster.push(p);return p;
+    p.grade=grade;s.roster.push(p);return p;
   }
   function initial(seed){
     const s={v:1,rng:seed>>>0,next:1,month:0,gold:12,hall:0,depth:1,record:0,hand:3,roster:[],party:[],dispatch:[],mission:null,
@@ -42,6 +54,7 @@
     if(after>before){
       const msg=p.name+'「'+arts[k]+'」'+(after===10?'皆伝！':'Lv.'+after+' '+stages[after-1]);
       log(s,msg);if(s.trip)s.trip.events.push(msg);
+      if(after===10)s.finds?.push({kind:'master',role:p.role,name:p.name,skill:k});
       if(after===10&&!s.scrolls.includes(k))s.scrolls.push(k);
     }
   }
@@ -92,7 +105,7 @@
     s.trip={ids:s.party.slice(),cards:[],steps:0,depth:s.depth,gold:0,gear:[],events:[],home:{},last:'',cleared:false};draw(s);return true;
   }
   function retire(s,p,dead){
-    if(!dead&&p.weapon)s.armory.push(p.weapon);
+    if(!dead&&p.weapon)s.armory.push(p.weaponTier==null?p.weapon:{power:p.weapon,tier:p.weaponTier});
     s.retired.unshift({name:p.name,age:age(s,p),dead});s.retired.length=Math.min(60,s.retired.length);
     s.roster=s.roster.filter(v=>v!==p);s.party=s.party.filter(id=>id!==p.id);s.dispatch=s.dispatch.filter(id=>id!==p.id);
     for(const v of s.roster)if(v.student===p.id)v.student=null;
@@ -115,7 +128,7 @@
   function act(s,i){
     const t=s.trip,m=t?.cards[i];if(!m)return false;
     const team=t.ids.map(id=>person(s,id)).filter(Boolean),combat=m==='boss'||m==='fight';
-    t.steps++;tick(s);
+    s.finds=[];t.steps++;tick(s);
     const threat=15+t.depth*4+(m==='boss'?15:0);
     let won=false,msg='';
     if(combat){
@@ -134,7 +147,9 @@
       }
     }else if(m==='loot'){
       const q=rand(s);const weapon=1+Math.floor(t.depth/2)+(q<.04?5:q<.25?2:0);
-      t.gear.push(weapon);t.gold+=2;msg=(q<.04?'希少武器！ ':'武器を発見。')+'威力 +'+weapon;
+      const tier=q<.04?2:q<.25?1:0;
+      t.gear.push({power:weapon,tier});t.gold+=2;msg=weaponNames[tier]+'を発見。威力 +'+weapon;
+      s.finds.push({kind:'weapon',tier,power:weapon});
     }else if(m==='scout'){t.clue=true;t.gold+=1;msg='足取りを読んだ。次の戦闘の戦力 +6。';}
     else if(m==='rest'){for(const p of team)if(p.hurt===1)p.hurt=0;msg='泉で軽傷が癒えた。';}
     else msg=m==='study'?'先達の技を稽古した。':'野営で腕を磨いた。';
@@ -161,13 +176,18 @@
     if(cmd==='hire'&&s.gold>=10&&s.roster.length<12){s.gold-=10;const v=hire(s,die(s,9));s.last=(v.talent===2?'天才が加入！ ':'契約成立。')+v.name+' ・ '+roles[v.role];}
     else if(cmd==='hall'&&s.gold>=cost(s)){s.gold-=cost(s);s.hall++;s.last='訓練場 Lv.'+s.hall+'。経験と育成上限が上昇。';}
     else if(cmd==='hand'&&s.hand<5&&s.gold>=30*s.hand){s.gold-=30*s.hand;s.hand++;s.last='手札を永久拡張。';}
-    else if(cmd==='gear'&&p&&!s.mission?.ids.includes(n)&&s.armory.some(v=>v>p.weapon)){const best=Math.max(...s.armory);s.armory.splice(s.armory.indexOf(best),1);if(p.weapon)s.armory.push(p.weapon);p.weapon=best;s.last=p.name+'に威力 +'+best+'の武器を装備。';}
+    else if(cmd==='gear'&&p&&!s.mission?.ids.includes(n)&&itemPower(bestWeapon(s))>p.weapon){
+      const best=bestWeapon(s);s.armory.splice(s.armory.indexOf(best),1);
+      if(p.weapon)s.armory.push(p.weaponTier==null?p.weapon:{power:p.weapon,tier:p.weaponTier});
+      p.weapon=itemPower(best);p.weaponTier=itemTier(best);s.last=p.name+'に威力 +'+p.weapon+'の武器を装備。';
+    }
     else if(cmd==='retire'&&p?.retiring&&!s.mission?.ids.includes(n)){retire(s,p,false);s.last=p.name+'を見送った。';}
     else if(cmd==='depth'&&n>=1&&n<=s.record+1)s.depth=n;
     else if(cmd==='aid'&&!s.roster.some(v=>v.hurt<2&&!s.mission?.ids.includes(v.id))){for(const v of s.roster)v.hurt=0;if(!s.roster.filter(v=>!s.mission?.ids.includes(v.id)).length)hire(s,3);s.last='救護所の援助を受け、再出発できる。';}
     else return false;
     return true;
   }
-  const api={initial,roles,arts,effects,stages,thresholds,moves,person,level,age,cost,pick,send,start,act,back,manage};
+  const api={initial,roles,arts,effects,stages,thresholds,moves,person,level,age,cost,pick,send,start,act,back,manage,
+    grades,grade,maxPower,weaponNames,itemPower,bestWeapon,odds};
   if(typeof module==='object')module.exports=api;else globalThis.Trail=api;
 })();

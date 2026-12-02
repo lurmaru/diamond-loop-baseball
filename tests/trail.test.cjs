@@ -1,5 +1,27 @@
 const {test}=require('node:test'),assert=require('node:assert/strict');
 const G=require('../trail-engine');
+test('published odds cover six actual grades and earlier recruits preserve their limits',()=>{
+  const counts=Array(6).fill(0);
+  for(let seed=1;seed<=5000;seed++){
+    const s=G.initial(971*seed);
+    for(const p of s.roster)counts[G.grade(p)]++;
+  }
+  assert.ok(counts.every(n=>n>0));
+  for(const hall of [0,2,1000]){
+    const odds=G.odds({hall});
+    assert.ok(Math.abs(odds.reduce((a,b)=>a+b)-1)<1e-12);
+    for(let talent=0;talent<3;talent++)assert.equal(G.maxPower({hall},{talent}),28+5*hall+5*talent);
+  }
+  G.odds({hall:0}).forEach((p,i)=>assert.ok(Math.abs(counts[i]/20000-p)<.012));
+});
+test('named weapons keep their rarity through equips, legacy numeric weapons and retirement',()=>{
+  const s=G.initial(3),p=s.roster[0];
+  s.armory=[3,{tier:2,power:6}];p.weapon=2;
+  assert.ok(G.manage(s,'gear',p.id));assert.equal(p.weaponTier,2);
+  assert.deepEqual(s.armory,[3,2]);
+  p.retiring=true;assert.ok(G.manage(s,'retire',p.id));
+  assert.deepEqual(G.bestWeapon(s),{tier:2,power:6});
+});
 function play(s,move){s.trip.cards=[move];assert.ok(G.act(s,0));}
 test('nine training ranks, boss-gated mastery and permanent teaching',()=>{
   const s=G.initial(913),p=s.roster[0],k=p.role;
